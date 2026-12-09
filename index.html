@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>نظام متابعة معاملات الذهب</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif; }
+    body { margin: 0; background: #f4f5f7; color: #1c1e21; padding: 16px; }
+    .container { max-width: 820px; margin: 0 auto; }
+    .header { background: linear-gradient(135deg, #b8860b, #daa520); color: #fff; padding: 18px 20px; border-radius: 14px; margin-bottom: 16px; }
+    .header h1 { margin: 0 0 6px; font-size: 20px; }
+    .header p { margin: 0; font-size: 13px; opacity: 0.95; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .stat-card { background: #fff; border-radius: 12px; padding: 14px; box-shadow: 0 1px 4px rgba(0,0,0,0.06); }
+    .stat-label { font-size: 12px; color: #65676b; margin-bottom: 6px; }
+    .stat-value { font-size: 18px; font-weight: 700; color: #8a6200; }
+    .card { background: #fff; border-radius: 12px; padding: 16px; box-shadow: 0 1px 4px rgba(0,0,0,0.06); margin-bottom: 16px; }
+    .card h2 { margin: 0 0 12px; font-size: 16px; }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+    input, select, button { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid #ccd0d5; font-size: 14px; }
+    button.primary { background: #b8860b; color: #fff; border: none; font-weight: 700; cursor: pointer; }
+    button.primary:hover { background: #9a7008; }
+    button.danger { background: #dc2626; color: #fff; border: none; padding: 6px 10px; border-radius: 6px; font-size: 12px; cursor: pointer; width: auto; }
+    .status { font-size: 12px; margin-top: 8px; color: #0f766e; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { padding: 10px 8px; border-bottom: 1px solid #eceff2; text-align: right; }
+    th { color: #65676b; font-size: 13px; background: #fafafa; }
+    .empty { text-align: center; color: #65676b; padding: 20px; }
+    @media (max-width: 600px) {
+      table { display: block; overflow-x: auto; white-space: nowrap; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>نظام متابعة معاملات الذهب</h1>
+      <p>مزامنة فورية عبر قاعدة بيانات Firebase Firestore (gold-system-9c97e)</p>
+    </div>
+
+    <div class="stats">
+      <div class="stat-card">
+        <div class="stat-label">إجمالي الوزن (جرام)</div>
+        <div class="stat-value" id="totalWeight">0.00</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">إجمالي المبالغ (ر.س)</div>
+        <div class="stat-value" id="totalAmount">0.00</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">عدد المعاملات</div>
+        <div class="stat-value" id="totalCount">0</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>إضافة معاملة جديدة</h2>
+      <form id="txForm" class="form-grid">
+        <select id="type" required>
+          <option value="شراء">شراء ذهب</option>
+          <option value="بيع">بيع ذهب</option>
+        </select>
+        <select id="karat" required>
+          <option value="24">عيار 24</option>
+          <option value="22">عيار 22</option>
+          <option value="21" selected>عيار 21</option>
+          <option value="18">عيار 18</option>
+        </select>
+        <input type="number" id="weight" step="0.01" min="0.01" placeholder="الوزن بالجرام" required />
+        <input type="number" id="amount" step="0.01" min="0.01" placeholder="المبلغ الإجمالي" required />
+        <input type="text" id="note" placeholder="ملاحظة (اختياري)" />
+        <button type="submit" class="primary">حفظ المعاملة</button>
+      </form>
+      <div class="status" id="statusMsg">جاري الاتصال بقاعدة البيانات...</div>
+    </div>
+
+    <div class="card">
+      <h2>سجل المعاملات</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>النوع</th>
+            <th>العيار</th>
+            <th>الوزن (جم)</th>
+            <th>المبلغ</th>
+            <th>ملاحظة</th>
+            <th>إجراء</th>
+          </tr>
+        </thead>
+        <tbody id="txBody">
+          <tr><td colspan="6" class="empty">جاري تحميل المعاملات...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+    import {
+      getFirestore,
+      collection,
+      addDoc,
+      deleteDoc,
+      doc,
+      onSnapshot,
+      query,
+      orderBy,
+      serverTimestamp
+    } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyDcUJEfz79sqOP5mRbFTLKdPw_QXzZaBds",
+      authDomain: "gold-system-9c97e.firebaseapp.com",
+      projectId: "gold-system-9c97e",
+      storageBucket: "gold-system-9c97e.firebasestorage.app",
+      messagingSenderId: "468140636000",
+      appId: "1:468140636000:web:f2b0f3731e81c474e1d005",
+      measurementId: "G-FZ6C78EWNW"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+    const txCollection = collection(db, "gold_transactions");
+
+    const txForm = document.getElementById("txForm");
+    const txBody = document.getElementById("txBody");
+    const statusMsg = document.getElementById("statusMsg");
+    const totalWeightEl = document.getElementById("totalWeight");
+    const totalAmountEl = document.getElementById("totalAmount");
+    const totalCountEl = document.getElementById("totalCount");
+
+    txForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const type = document.getElementById("type").value;
+      const karat = document.getElementById("karat").value;
+      const weight = parseFloat(document.getElementById("weight").value);
+      const amount = parseFloat(document.getElementById("amount").value);
+      const note = document.getElementById("note").value.trim();
+
+      try {
+        statusMsg.textContent = "جاري حفظ المعاملة...";
+        await addDoc(txCollection, {
+          type,
+          karat,
+          weight,
+          amount,
+          note,
+          createdAt: serverTimestamp()
+        });
+        txForm.reset();
+        document.getElementById("karat").value = "21";
+        statusMsg.textContent = "تم حفظ المعاملة ومزامنتها بنجاح.";
+      } catch (err) {
+        statusMsg.textContent = "تعذر الحفظ: " + err.message;
+      }
+    });
+
+    const q = query(txCollection, orderBy("createdAt", "desc"));
+    onSnapshot(q, (snapshot) => {
+      statusMsg.textContent = "متصل بقاعدة البيانات — المزامنة الفورية مفعّلة.";
+      let sumWeight = 0;
+      let sumAmount = 0;
+      let count = 0;
+
+      if (snapshot.empty) {
+        txBody.innerHTML = '<tr><td colspan="6" class="empty">لا توجد معاملات مسجلة بعد.</td></tr>';
+        totalWeightEl.textContent = "0.00";
+        totalAmountEl.textContent = "0.00";
+        totalCountEl.textContent = "0";
+        return;
+      }
+
+      txBody.innerHTML = "";
+      snapshot.forEach((docSnap) => {
+        const data = docSnap.data();
+        const w = Number(data.weight) || 0;
+        const a = Number(data.amount) || 0;
+        sumWeight += w;
+        sumAmount += a;
+        count += 1;
+
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td>${data.type || "-"}</td>
+          <td>عيار ${data.karat || "-"}</td>
+          <td>${w.toFixed(2)}</td>
+          <td>${a.toFixed(2)}</td>
+          <td>${data.note || "-"}</td>
+          <td><button class="danger" data-id="${docSnap.id}">حذف</button></td>
+        `;
+        tr.querySelector("button").addEventListener("click", async () => {
+          await deleteDoc(doc(db, "gold_transactions", docSnap.id));
+        });
+        txBody.appendChild(tr);
+      });
+
+      totalWeightEl.textContent = sumWeight.toFixed(2);
+      totalAmountEl.textContent = sumAmount.toFixed(2);
+      totalCountEl.textContent = String(count);
+    }, (err) => {
+      statusMsg.textContent = "خطأ في الاتصال بـ Firestore: " + err.message;
+    });
+  </script>
+</body>
+</html>
